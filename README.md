@@ -38,6 +38,8 @@ python -m http.server 8080
 
 **手机访问**: 手机连同一 WiFi, 浏览器打开 `http://本机IP:8080`(本机 IP 用 `ipconfig` 查看)。
 
+**在线访问(推荐, 手机随时可用)**: https://finejade243.github.io/mystudy/ —— 已部署到 GitHub Pages(HTTPS, 完整 PWA 离线能力)。手机浏览器打开后可「添加到主屏幕」, 当原生 App 使用; 电脑不需要开机, 数据存在手机浏览器 IndexedDB 中。
+
 > PWA 说明: Service Worker 需要 localhost 或 HTTPS 环境。电脑本机访问完整支持离线; 手机通过局域网 HTTP 访问时浏览器限制 SW 注册, 此时应用仍可正常使用(数据在本机浏览器 IndexedDB), 仅"离线缓存"降级。
 
 ## 四、使用流程(第一次)
