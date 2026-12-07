@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#6366f1" />
+  <title>MyStudy 个人学习管理系统</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="assets/vue.global.prod.js"></script>
+  <script src="assets/chart.umd.js"></script>
+  <script src="assets/mammoth.browser.min.js" defer></script>
+  <script src="assets/xlsx.full.min.js" defer></script>
+  <script src="assets/pdf.min.js" defer></script>
+</head>
+<body>
+<div id="app" v-cloak>
+  <!-- ============ 首页 ============ -->
+  <main v-show="page === 'home'" class="page">
+    <!-- 空状态: 首次使用 -->
+    <div v-if="!activePath" class="empty-hero">
+      <div class="empty-icon">📚</div>
+      <h2>欢迎使用 MyStudy</h2>
+      <p>一次只导入一个主要技能任务包,<br />按科学顺序逐步掌握技能</p>
+      <button class="btn primary big" @click="loadDefaultPackage">🚀 导入默认「软件测试学习路线」</button>
+      <p class="empty-sub">也可以到「我的」页导入自己的任务包<br />(JSON/Markdown/TXT/DOCX/PDF/XLSX)</p>
+    </div>
+
+    <!-- 当前技能卡片 -->
+    <section v-else class="card hero-card">
+      <div class="hero-top">
+        <div>
+          <div class="hero-skill">{{ activePath.path_name }}</div>
+          <div class="hero-stage">当前阶段: {{ currentStage?.stage_name || "—" }}</div>
+        </div>
+        <div class="hero-badge">{{ activeStageProgress }}%</div>
+      </div>
+      <div class="progress-bar">
+        <div class="progress-fill" :style="{ width: activeStageProgress + '%' }"></div>
+      </div>
+      <div class="hero-stats">
+        <div><b>{{ todayTasks.length }}</b> 今日任务</div>
+        <div><b>{{ todayDone }}</b> 已完成</div>
+        <div><b>{{ fmtDuration(todaySeconds) }}</b> 今日时长</div>
+      </div>
+      <div class="hero-actions">
+        <button class="btn primary" @click="continueStudy">继续学习</button>
+        <button class="btn ghost" @click="page = 'route'">查看路线</button>
+      </div>
+    </section>
+
+    <!-- 今日任务 -->
+    <section v-if="activePath" class="card">
+      <div class="card-head">
+        <h3>今日任务</h3>
+        <span class="muted">{{ todayTasks.filter(t => t.status === '已完成').length }}/{{ todayTasks.length }}</span>
+      </div>
+      <div v-if="!todayTasks.length" class="empty-mini">今天没有安排任务 · 到日历页安排一下吧</div>
+      <div v-for="t in todayTasks" :key="t.task_id" class="task-row"
+           @click="openTask(t)">
+        <span class="task-check" :class="{ done: t.status === '已完成' }"
+              @click.stop="toggleDone(t)">✓</span>
+        <div class="task-info">
+          <div class="task-name" :class="{ done: t.status === '已完成' }">{{ t.task_name }}</div>
+          <div class="task-sub">{{ t.status }} · {{ stageName(t.stage_id) }}</div>
+        </div>
+        <span v-if="t.status === '学习中'" class="tag learning">学习中</span>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ 日历 ============ -->
+  <main v-show="page === 'calendar'" class="page">
+    <div class="card">
+      <div class="cal-head">
+        <button class="btn ghost small" @click="shiftMonth(-1)">‹</button>
+        <h3>{{ calYear }}年{{ calMonth + 1 }}月</h3>
+        <button class="btn ghost small" @click="shiftMonth(1)">›</button>
+      </div>
+      <div class="cal-grid cal-week">
+        <span v-for="w in ['一','二','三','四','五','六','日']" :key="w">{{ w }}</span>
+      </div>
+      <div class="cal-grid">
+        <div v-for="d in calDays" :key="d.key" class="cal-day"
+             :class="{ other: d.otherMonth, today: d.isToday, selected: d.key === selectedDate }"
+             @click="selectDate(d)">
+          <span class="cal-num">{{ d.day }}</span>
+          <span class="cal-dots">
+            <i v-for="s in d.statuses" :key="s" :class="'dot ' + dotClass(s)"></i>
+          </span>
+          <span v-if="d.count" class="cal-count">{{ d.count }}</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 选中日期任务 -->
+    <div class="card">
+      <div class="card-head">
+        <h3>{{ selectedDateLabel }} 的任务</h3>
+        <button class="btn ghost small" @click="openAddTask">＋ 添加任务</button>
+      </div>
+      <div v-if="!dayTasks.length" class="empty-mini">这一天没有任务</div>
+      <div v-for="t in dayTasks" :key="t.task_id" class="task-row" @click="openTask(t)">
+        <span class="task-check" :class="{ done: t.status === '已完成' }"
+              @click.stop="toggleDone(t)">✓</span>
+        <div class="task-info">
+          <div class="task-name" :class="{ done: t.status === '已完成' }">{{ t.task_name }}</div>
+          <div class="task-sub">
+            {{ t.status }}
+            <span v-if="t.rolled" class="tag warn">顺延</span>
+          </div>
+        </div>
+        <input type="date" class="date-input" :value="t.planned_date"
+               @change="moveTask(t, $event.target.value)" />
+      </div>
+    </div>
+
+    <!-- 未安排任务 -->
+    <div class="card">
+      <h3 style="margin-bottom:10px">未安排日期的任务</h3>
+      <div v-if="!unscheduled.length" class="empty-mini">没有未安排的任务</div>
+      <div v-for="t in unscheduled.slice(0, 10)" :key="t.task_id" class="task-row"
+           @click="openTask(t)">
+        <div class="task-info">
+          <div class="task-name">{{ t.task_name }}</div>
+          <div class="task-sub">{{ stageName(t.stage_id) }}</div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ============ 学习路线 ============ -->
+  <main v-show="page === 'route'" class="page">
+    <div v-if="!activePath" class="empty-hero">
+      <p>还没有学习路线, 请先在首页导入默认路线<br />或在「我的」页导入任务包</p>
+    </div>
+    <template v-else>
+      <div class="card hero-card">
+        <div class="hero-skill">{{ activePath.path_name }}</div>
+        <div class="hero-desc">{{ activePath.description }}</div>
+      </div>
+      <div v-for="(s, i) in activeStages" :key="s.stage_id" class="card stage-card"
+           :class="{ locked: !s.unlocked }">
+        <div class="stage-head" @click="toggleStage(s)">
+          <div class="stage-no">{{ i + 1 }}</div>
+          <div class="stage-info">
+            <div class="stage-name">{{ s.stage_name }}</div>
+            <div class="stage-sub">
+              {{ s.tasks.length }} 个任务 ·
+              {{ s.status }}
+              <span v-if="s.accepted" class="tag ok">验收通过</span>
+            </div>
+          </div>
+          <span v-if="!s.unlocked" class="lock-icon">🔒</span>
+        </div>
+        <div v-if="s.unlocked && s.expanded" class="stage-body">
+          <div class="stage-objective">目标: {{ s.objective }}</div>
+          <div class="stage-accept">验收标准: {{ s.acceptance_criteria }}</div>
+          <div v-for="t in s.tasks" :key="t.task_id" class="task-row small"
+               @click="openTask(t)">
+            <span class="task-check" :class="{ done: t.status === '已完成' }">✓</span>
+            <div class="task-info">
+              <div class="task-name" :class="{ done: t.status === '已完成' }">{{ t.task_name }}</div>
+              <div class="task-sub">{{ t.status }} · 掌握: {{ t.mastery_level }}</div>
+            </div>
+          </div>
+          <button v-if="!s.accepted" class="btn warn small" @click="acceptStage(s)">
+            标记阶段验收通过(解锁下一阶段)
+          </button>
+        </div>
+        <div v-if="!s.unlocked" class="stage-locked-tip">
+          完成上一阶段验收后解锁
+          <button class="btn ghost small" @click="manualUnlock(s)">手动解锁</button>
+        </div>
+      </div>
+    </template>
+  </main>
+
+  <!-- ============ 统计 ============ -->
+  <main v-show="page === 'stats'" class="page">
+    <div class="card">
+      <div class="stat-today">
+        <div class="stat-today-label">今日学习时长</div>
+        <div class="stat-today-value">{{ fmtDuration(todaySeconds) }}</div>
+        <div class="stat-row3">
+          <div><b>{{ fmtDuration(last7Seconds) }}</b><span>最近7天</span></div>
+          <div><b>{{ fmtDuration(last30Seconds) }}</b><span>最近30天</span></div>
+          <div><b>{{ fmtDuration(totalSeconds) }}</b><span>累计</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h3 style="margin-bottom:10px">任务状态分布</h3>
+      <canvas ref="pieRef" height="220"></canvas>
+    </div>
+    <div class="card">
+      <h3 style="margin-bottom:10px">最近 7 天学习时长</h3>
+      <canvas ref="barRef" height="200"></canvas>
+    </div>
+    <div class="card">
+      <h3 style="margin-bottom:10px">各技能累计学习时长</h3>
+      <div v-for="s in skillDurations" :key="s.name" class="skill-dur-row">
+        <span>{{ s.name }}</span>
+        <div class="progress-bar slim"><div class="progress-fill"
+          :style="{ width: s.pct + '%' }"></div></div>
+        <b>{{ fmtDuration(s.seconds) }}</b>
+      </div>
+      <div v-if="!skillDurations.length" class="empty-mini">还没有学习记录</div>
+    </div>
+    <div class="card">
+      <h3 style="margin-bottom:10px">学习效果</h3>
+      <div class="stat-row3">
+        <div><b>{{ activeDoneRate }}%</b><span>任务完成率</span></div>
+        <div><b>{{ reviewCount }}</b><span>待复习任务</span></div>
+        <div><b>{{ stageDoneCount }}/{{ activeStages.length }}</b><span>阶段验收</span></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ============ 我的 ============ -->
+  <main v-show="page === 'me'" class="page">
+    <div class="card">
+      <h3 style="margin-bottom:10px">任务包导入</h3>
+      <p class="muted" style="font-size:13px; margin-bottom:10px">
+        一次只导入一个主要技能任务包。支持 JSON / Markdown / TXT / DOCX / PDF / XLSX。
+        导入前会预览确认, 不覆盖已有学习记录(PRD 5.5)。</p>
+      <input type="file" ref="fileInput" style="display:none"
+             accept=".json,.md,.markdown,.txt,.docx,.pdf,.xlsx,.xls"
+             @change="onFilePicked" />
+      <button class="btn primary" @click="$refs.fileInput.click()">📥 选择任务包文件导入</button>
+      <button class="btn ghost" @click="loadDefaultPackage">导入默认「软件测试学习路线」</button>
+    </div>
+
+    <div v-if="packages.length" class="card">
+      <h3 style="margin-bottom:10px">历史任务包</h3>
+      <div v-for="p in packages" :key="p.id" class="hist-row">
+        <div>
+          <div class="task-name">{{ p.package_name }}</div>
+          <div class="task-sub">{{ p.import_time?.slice(0, 10) }} · {{ p.source_format }} · {{ p.import_status }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-bottom:10px">已归档任务({{ archivedTasks.length }})</h3>
+      <div v-if="!archivedTasks.length" class="empty-mini">暂无归档任务</div>
+      <div v-for="t in archivedTasks.slice(0, 10)" :key="t.task_id" class="task-row small"
+           @click="openTask(t)">
+        <div class="task-info">
+          <div class="task-name">{{ t.task_name }}</div>
+          <div class="task-sub">{{ stageName(t.stage_id) }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-bottom:10px">数据备份与恢复</h3>
+      <button class="btn ghost" @click="exportBackup">📤 导出完整数据备份(JSON)</button>
+      <input type="file" ref="restoreInput" style="display:none" accept=".json"
+             @change="onRestorePicked" />
+      <button class="btn ghost" @click="$refs.restoreInput.click()">📥 从备份恢复</button>
+      <button class="btn danger-ghost" @click="clearAll">🗑 清空全部数据</button>
+    </div>
+  </main>
+
+  <!-- ============ 底部导航 ============ -->
+  <nav class="tabbar">
+    <button v-for="t in tabs" :key="t.key" class="tab"
+            :class="{ active: page === t.key }" @click="page = t.key">
+      <span class="tab-icon">{{ t.icon }}</span>
+      <span class="tab-label">{{ t.label }}</span>
+    </button>
+  </nav>
+
+  <!-- ============ 任务详情(全屏) ============ -->
+  <div v-if="detailTask" class="sheet" @click.self="closeTask">
+    <div class="sheet-body">
+      <div class="sheet-close" @click="closeTask">✕</div>
+      <h2 class="detail-name">{{ detailTask.task_name }}</h2>
+      <div class="detail-meta">
+        <span class="tag">{{ stageName(detailTask.stage_id) }}</span>
+        <span class="tag">{{ detailTask.difficulty }}</span>
+        <span class="tag">{{ detailTask.status }}</span>
+      </div>
+
+      <div v-if="isStudyingTask(detailTask)" class="timer-box">
+        <div class="timer-time">{{ runningDisplay }}</div>
+        <div class="timer-label">正在学习中(切换任务前请先结束)</div>
+        <button class="btn danger big" @click="stopStudy">■ 结束学习</button>
+      </div>
+      <div v-else class="timer-box idle">
+        <button class="btn primary big" @click="startStudy(detailTask)">▶ 开始学习</button>
+      </div>
+
+      <div class="detail-section">
+        <h4>🎯 学习目标</h4>
+        <p>{{ detailTask.objective || "未填写" }}</p>
+      </div>
+      <div class="detail-section">
+        <h4>📖 知识讲解</h4>
+        <p>{{ detailTask.knowledge || "未填写" }}</p>
+      </div>
+      <div class="detail-section">
+        <h4>📚 前置知识</h4>
+        <p>{{ detailTask.prerequisites || "无" }}</p>
+      </div>
+      <div class="detail-section">
+        <h4>🛠 具体学习步骤</h4>
+        <p class="pre">{{ detailTask.learning_method || "未填写" }}</p>
+      </div>
+      <div class="detail-section">
+        <h4>🔗 学习资料</h4>
+        <p>{{ detailTask.resources || "未填写" }}</p>
+      </div>
+      <div class="detail-section">
+        <h4>🧰 所需软件/工具</h4>
+        <p>{{ detailTask.tools || "无" }}</p>
+      </div>
+      <div class="detail-section">
+        <h4>✏️ 实践练习</h4>
+        <p class="pre">{{ detailTask.practice || "未填写" }}</p>
+      </div>
+      <div class="detail-section">
+        <h4>✅ 验收标准</h4>
+        <p>{{ detailTask.acceptance_criteria || "未填写" }}</p>
+      </div>
+
+      <div class="detail-section">
+        <h4>📊 掌握程度(可手动修改)</h4>
+        <div class="mastery-row">
+          <button v-for="(m, i) in MASTERY" :key="i" class="mastery-btn"
+                  :class="{ on: detailTask.mastery_level === m }"
+                  @click="setMastery(detailTask, m)">{{ i + 1 }}<br />{{ m }}</button>
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <h4>📝 学习笔记</h4>
+        <textarea v-model="detailTask.notes" rows="4" placeholder="记录你的理解、疑问、心得..."
+                  @change="saveNotes(detailTask)"></textarea>
+      </div>
+
+      <div class="detail-section">
+        <h4>📅 状态与日期</h4>
+        <div class="detail-actions">
+          <select v-model="detailTask.status" @change="saveTask(detailTask)">
+            <option v-for="s in STATUS_LIST" :key="s" :value="s">{{ s }}</option>
+          </select>
+          <input type="date" v-model="detailTask.planned_date" @change="saveTask(detailTask)" />
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <h4>⏱ 本任务学习记录</h4>
+        <div v-if="!taskSessions.length" class="empty-mini">还没有学习记录</div>
+        <div v-for="s in taskSessions" :key="s.id" class="session-row">
+          <div>
+            <div class="task-sub">{{ fmtTime(s.start_time) }} → {{ s.end_time ? fmtTime(s.end_time) : "进行中" }}</div>
+            <div class="task-name">{{ fmtDuration(s.duration_seconds) }}</div>
+          </div>
+          <button class="btn ghost small" @click="editSession(s)">修正</button>
+          <button class="btn danger-ghost small" @click="deleteSession(s)">删除</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 导入预览 ============ -->
+  <div v-if="preview" class="sheet" @click.self="preview = null">
+    <div class="sheet-body">
+      <h2>导入预览确认</h2>
+      <div class="preview-list">
+        <p><b>技能名称:</b> {{ preview.package_name }}</p>
+        <p><b>版本:</b> {{ preview.package_version }}</p>
+        <p><b>学习目标:</b> {{ preview.description || "未填写" }}</p>
+        <p><b>知识模块(阶段):</b> {{ preview.learning_stages.length }} 个</p>
+        <p><b>任务数量:</b> {{ previewTaskCount }} 条</p>
+        <p><b>实践任务:</b> {{ (preview.practice_tasks || []).length }} 项</p>
+        <p><b>验收标准:</b> {{ preview.acceptance_criteria || "未填写" }}</p>
+      </div>
+      <div v-if="activePath" class="warn-box">
+        ⚠️ 当前已有进行中的技能「{{ activePath.path_name }}」。
+        导入新任务包将把当前技能归档(学习记录全部保留)。
+      </div>
+      <div class="sheet-actions">
+        <button class="btn ghost" @click="preview = null">取消</button>
+        <button class="btn primary" @click="confirmImport">确认导入</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 恢复预览 ============ -->
+  <div v-if="restorePreview" class="sheet" @click.self="restorePreview = null">
+    <div class="sheet-body">
+      <h2>恢复数据预览</h2>
+      <p class="muted">备份文件信息: 导出时间 {{ restorePreview.exported_at?.slice(0, 19) }}</p>
+      <div class="preview-list">
+        <p v-for="(v, k) in restorePreview.counts" :key="k"><b>{{ storeNames[k] || k }}:</b> {{ v }} 条</p>
+      </div>
+      <p class="muted">当前数据: 任务 {{ tasks.length }} 条、计时记录 {{ sessions.length }} 条</p>
+      <div class="sheet-actions">
+        <button class="btn ghost" @click="restorePreview = null">取消</button>
+        <button class="btn ghost" @click="doRestore('merge')">合并导入</button>
+        <button class="btn danger" @click="doRestore('replace')">替换全部数据</button>
+      </div>
+      <p class="muted" style="margin-top:10px">替换会清空当前全部数据, 执行前会二次确认(PRD 10.3)</p>
+    </div>
+  </div>
+
+  <!-- ============ 添加/编辑任务 ============ -->
+  <div v-if="taskFormVisible" class="sheet" @click.self="taskFormVisible = false">
+    <div class="sheet-body">
+      <h2>{{ taskForm.id ? "编辑任务" : "添加任务" }}</h2>
+      <label class="form-label">任务名称</label>
+      <input v-model="taskForm.task_name" class="form-input" placeholder="如: 学习等价类划分法" />
+      <label class="form-label">所属阶段</label>
+      <select v-model="taskForm.stage_id" class="form-input">
+        <option v-for="s in activeStages" :key="s.stage_id" :value="s.stage_id">{{ s.stage_name }}</option>
+      </select>
+      <label class="form-label">计划日期</label>
+      <input type="date" v-model="taskForm.planned_date" class="form-input" />
+      <label class="form-label">学习目标</label>
+      <input v-model="taskForm.objective" class="form-input" />
+      <label class="form-label">知识讲解</label>
+      <textarea v-model="taskForm.knowledge" rows="3" class="form-input"></textarea>
+      <label class="form-label">学习步骤</label>
+      <textarea v-model="taskForm.learning_method" rows="2" class="form-input"></textarea>
+      <label class="form-label">实践练习</label>
+      <textarea v-model="taskForm.practice" rows="2" class="form-input"></textarea>
+      <label class="form-label">验收标准</label>
+      <input v-model="taskForm.acceptance_criteria" class="form-input" />
+      <label class="form-label">难度</label>
+      <select v-model="taskForm.difficulty" class="form-input">
+        <option>入门</option><option>基础</option><option>进阶</option>
+      </select>
+      <div class="sheet-actions">
+        <button class="btn ghost" @click="taskFormVisible = false">取消</button>
+        <button class="btn primary" @click="saveTaskForm">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="js/db.js"></script>
+<script src="js/logic.js"></script>
+<script src="js/importer.js"></script>
+<script src="js/app.js"></script>
+<script>
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+</script>
+</body>
+</html>

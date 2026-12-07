@@ -1,0 +1,13 @@
+{
+  "name": "MyStudy 个人学习管理系统",
+  "short_name": "MyStudy",
+  "description": "帮助个人按照科学的学习顺序逐步掌握技能的学习管理系统",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f5f6fa",
+  "theme_color": "#6366f1",
+  "lang": "zh-CN",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
