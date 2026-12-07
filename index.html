@@ -224,10 +224,10 @@
       <p class="muted" style="font-size:13px; margin-bottom:10px">
         一次只导入一个主要技能任务包。支持 JSON / Markdown / TXT / DOCX / PDF / XLSX。
         导入前会预览确认, 不覆盖已有学习记录(PRD 5.5)。</p>
-      <input type="file" ref="fileInput" style="display:none"
+      <input type="file" ref="fileInput" id="fileInput" style="display:none"
              accept=".json,.md,.markdown,.txt,.docx,.pdf,.xlsx,.xls"
              @change="onFilePicked" />
-      <button class="btn primary" @click="$refs.fileInput.click()">📥 选择任务包文件导入</button>
+      <button class="btn primary" @click="pickFile()">📥 选择任务包文件导入</button>
       <button class="btn ghost" @click="loadDefaultPackage">导入默认「软件测试学习路线」</button>
     </div>
 
@@ -256,9 +256,9 @@
     <div class="card">
       <h3 style="margin-bottom:10px">数据备份与恢复</h3>
       <button class="btn ghost" @click="exportBackup">📤 导出完整数据备份(JSON)</button>
-      <input type="file" ref="restoreInput" style="display:none" accept=".json"
+      <input type="file" ref="restoreInput" id="restoreInput" style="display:none" accept=".json"
              @change="onRestorePicked" />
-      <button class="btn ghost" @click="$refs.restoreInput.click()">📥 从备份恢复</button>
+      <button class="btn ghost" @click="pickRestore()">📥 从备份恢复</button>
       <button class="btn danger-ghost" @click="clearAll">🗑 清空全部数据</button>
     </div>
   </main>
@@ -440,6 +440,22 @@
     </div>
   </div>
 </div>
+</div>
+
+<div id="err-tip" style="display:none; position:fixed; bottom:0; left:0; right:0;
+     z-index:9999; background:#dc2626; color:#fff; padding:12px 16px;
+     font-size:13px; font-family:monospace; white-space:pre-wrap;"></div>
+
+<script>
+window.addEventListener("error", function (e) {
+  var tip = document.getElementById("err-tip");
+  if (tip) {
+    tip.style.display = "block";
+    tip.textContent = "JS 错误: " + (e.message || e.type) + " | 来源: "
+      + (e.filename || "") + " 第 " + (e.lineno || "?") + " 行";
+  }
+});
+</script>
 
 <script src="js/db.js"></script>
 <script src="js/logic.js"></script>
@@ -447,7 +463,12 @@
 <script src="js/app.js"></script>
 <script>
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+    // 先卸载所有旧版 SW(清理旧缓存), 再注册新版本
+    navigator.serviceWorker.getRegistrations().then(function (regs) {
+      Promise.all(regs.map(function (r) { return r.unregister(); }))
+        .then(function () { return navigator.serviceWorker.register("sw.js"); })
+        .catch(function () {});
+    });
   }
 </script>
 </body>

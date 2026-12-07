@@ -221,7 +221,8 @@
         if (task.status !== "学习中" && task.status !== "已完成") {
           task.status = "学习中";
           task.updated_at = new Date().toISOString();
-          await DB.put("tasks", task);
+          // 注意: reactive 代理对象不能直接结构化克隆, 必须转普通对象
+          await DB.put("tasks", { ...task });
         }
         activeSession.value = session;
         timerInterval = setInterval(() => { nowTs.value = Date.now(); }, 1000);
@@ -374,13 +375,15 @@
         if (!confirm(`确认「${s.stage_name}」已通过阶段验收?\n验收标准: ${s.acceptance_criteria}`)) return;
         s.accepted = true;
         s.status = "已完成";
-        await DB.put("stages", { ...s });
+        const { tasks: _skip1, ...clean1 } = s;
+        await DB.put("stages", clean1);
         await reload();
       }
       async function manualUnlock(s) {
         if (!confirm("阶段验收未通过时默认不解锁(PRD 3.3)。确认手动解锁此阶段?")) return;
         s.unlocked = true;
-        await DB.put("stages", { ...s });
+        const { tasks: _skip2, ...clean2 } = s;
+        await DB.put("stages", clean2);
         await reload();
       }
       async function continueStudy() {
@@ -394,6 +397,13 @@
       const previewTaskCount = computed(() =>
         preview.value ? preview.value.learning_stages
           .reduce((s, st) => s + (st.tasks || []).length, 0) : 0);
+
+      function pickFile() {
+        document.getElementById("fileInput").click();
+      }
+      function pickRestore() {
+        document.getElementById("restoreInput").click();
+      }
 
       async function onFilePicked(e) {
         const file = e.target.files[0];
@@ -546,7 +556,12 @@
           DB.getAll("sessions"), DB.getAll("segments"), DB.getAll("packages"),
           DB.getAll("history"), DB.getAll("checks"),
         ]);
-        paths.value = p; stages.value = s; tasks.value = t;
+        paths.value = p; tasks.value = t;
+        // 任务按阶段聚合(路线页 s.tasks / 进度条依赖)
+        stages.value = s.map((st) => ({
+          ...st,
+          tasks: t.filter((x) => x.stage_id === st.stage_id),
+        }));
         sessions.value = ss; segments.value = sg; packages.value = pk;
         taskHistory.value = h;
         // 恢复进行中的计时(PRD 8.4)
@@ -647,7 +662,8 @@
         loadDefaultPackage, confirmImport,
         exportBackup, onRestorePicked, restorePreview, doRestore, clearAll,
         taskForm, taskFormVisible, openAddTask, saveTaskForm,
-        pieRef, barRef,
+        pieRef, barRef, pickFile, pickRestore,
+        tasks, sessions, packages,
       };
     },
   }).mount("#app");

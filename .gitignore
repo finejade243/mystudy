@@ -5,3 +5,6 @@ __pycache__/
 # 编辑器
 .vscode/
 .idea/
+
+# 调试目录
+.debug/

@@ -1,6 +1,6 @@
 /* MyStudy Service Worker - PWA 离线支持(PRD 13.2)
    静态资源缓存优先, 数据全部在本机 IndexedDB, 不依赖远程服务。 */
-const CACHE = "mystudy-v1";
+const CACHE = "mystudy-v2";
 const ASSETS = [
   "./",
   "./index.html",
