@@ -86,7 +86,7 @@ python -m http.server 8080
 
 ```bash
 cd E:\MyStudy
-node --test tests/
+node --test tests/logic.test.mjs
 ```
 
 14 个用例覆盖 PRD 15: 顺延资格/级联/跨月/防重复、跨午夜拆分/无效时段、统计聚合/去重/格式化。
